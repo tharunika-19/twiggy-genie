@@ -1,0 +1,89 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String     @id @default(cuid())
+  email         String     @unique
+  passwordHash  String
+  name          String
+  city          String
+  address       String
+  diet          String
+  allergens     String[]
+  defaultBudget Int        @default(500)
+  apiToken      String     @unique
+  cartItems     CartItem[]
+  orders        Order[]
+  createdAt     DateTime   @default(now())
+}
+
+model Restaurant {
+  id          String   @id
+  name        String
+  city        String
+  cuisine     String
+  rating      Float
+  prepTimeMin Int
+  distanceKm  Float
+  isOpen      Boolean  @default(true)
+  description String
+  dishes      Dish[]
+  orders      Order[]
+}
+
+model Dish {
+  id           String     @id
+  restaurantId String
+  name         String
+  description  String
+  price        Int
+  isVeg        Boolean
+  isJain       Boolean
+  spiceLevel   String
+  allergens    String[]
+  rating       Float
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  cartItems    CartItem[]
+}
+
+model CartItem {
+  id       String @id @default(cuid())
+  userId   String
+  dishId   String
+  quantity Int    @default(1)
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dish     Dish   @relation(fields: [dishId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dishId])
+}
+
+model Order {
+  id             String     @id @default(cuid())
+  userId         String
+  restaurantId   String
+  status         String     @default("PLACED")
+  totalAmount    Int
+  etaMinutes     Int
+  itemsJson      Json
+  confirmationId String     @unique
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant     Restaurant @relation(fields: [restaurantId], references: [id])
+}
+
+model OrderConfirmation {
+  id        String    @id @default(cuid())
+  userId    String
+  cartHash  String
+  total     Int
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+}
