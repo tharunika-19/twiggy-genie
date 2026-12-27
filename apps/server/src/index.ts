@@ -241,6 +241,7 @@ app.post('/mcp', async (req, res) => {
 
   return res.status(400).json({ error: `Unsupported tool: ${String(tool)}` });
 });
+
 const genieTools: FunctionDeclaration[] = [
   {
     name: 'search_dishes',
@@ -402,13 +403,17 @@ app.post('/api/orders/confirm', async (req, res) => {
     return res.status(404).json({ error: 'Confirmation not found' });
   }
 
+  if (conf.usedAt) {
+    return res.status(409).json({ error: 'Confirmation already used' });
+  }
+
   if (conf.expiresAt < new Date()) {
     return res.status(400).json({ error: 'Confirmation expired. Preview order again.' });
   }
 
   const cart = await prisma.cartItem.findMany({
     where: { userId: user.id },
-    include: { dish: true },
+    include: { dish: { include: { restaurant: true } } },
   });
 
   if (cart.length === 0) {
@@ -426,25 +431,33 @@ app.post('/api/orders/confirm', async (req, res) => {
     });
   }
 
+  const restaurant = cart[0].dish.restaurant;
+  const totalAmount = cart.reduce((sum, c) => sum + c.dish.price * c.quantity, 0);
+
   const order = await prisma.$transaction(async (tx) => {
+    await tx.orderConfirmation.update({
+      where: { id: conf.id },
+      data: { usedAt: new Date() },
+    });
+
     const created = await tx.order.create({
       data: {
         userId: user.id,
-        total: conf.total,
+        restaurantId: restaurant.id,
         status: 'PLACED',
-        items: {
-          create: cart.map((c) => ({
-            dishId: c.dishId,
-            quantity: c.quantity,
-            price: c.dish.price,
-          })),
-        },
+        totalAmount,
+        etaMinutes: restaurant.prepTimeMin + 15,
+        itemsJson: cart.map((c) => ({
+          dishId: c.dishId,
+          name: c.dish.name,
+          quantity: c.quantity,
+          price: c.dish.price,
+        })),
+        confirmationId: conf.id,
       },
-      include: { items: true },
     });
 
     await tx.cartItem.deleteMany({ where: { userId: user.id } });
-    await tx.orderConfirmation.delete({ where: { id: conf.id } });
     return created;
   });
 
