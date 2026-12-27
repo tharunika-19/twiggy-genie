@@ -1,0 +1,144 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Twiggy Genie</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #0f172a; color: #f8fafc; height: 100vh; display: grid; grid-template-columns: 1fr 340px; }
+    .chat { display: flex; flex-direction: column; height: 100vh; border-right: 1px solid #334155; }
+    header { padding: 14px 20px; background: #1e293b; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 18px; color: #fb923c; }
+    .token { background: #0f172a; color: #cbd5e1; border: 1px solid #475569; padding: 6px 10px; border-radius: 6px; font-size: 12px; width: 200px; }
+    #messages { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+    .msg { max-width: 80%; padding: 10px 14px; border-radius: 12px; line-height: 1.45; white-space: pre-wrap; }
+    .user { align-self: flex-end; background: #ea580c; color: #fff; }
+    .bot { align-self: flex-start; background: #1e293b; border: 1px solid #334155; }
+    form { display: flex; gap: 8px; padding: 14px 20px; background: #1e293b; border-top: 1px solid #334155; }
+    input[type="text"] { flex: 1; padding: 10px 14px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; }
+    button { background: #ea580c; color: #fff; border: none; padding: 10px 16px; border-radius: 8px; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .side { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; background: #111827; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 12px; }
+    .card h3 { margin: 0 0 8px; font-size: 14px; color: #fb923c; }
+    pre { margin: 0; font-size: 11px; color: #94a3b8; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow-y: auto; }
+    .confirm-btn { width: 100%; background: #16a34a; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="chat">
+    <header>
+      <h1>Twiggy Genie</h1>
+      <input id="token" class="token" value="token-veg-demo-123" placeholder="Bearer token" />
+    </header>
+    <div id="messages">
+      <div class="msg bot">Hi! Ask me for a dish (e.g. "Add 1 Masala Dosa to my cart and preview my order"). I enforce your diet, budget, and allergen rules automatically.</div>
+    </div>
+    <form id="chatForm">
+      <input id="prompt" type="text" placeholder="Ask Twiggy Genie..." required />
+      <button id="sendBtn" type="submit">Send</button>
+    </form>
+  </div>
+  <div class="side">
+    <div class="card">
+      <h3>Live Order Preview / Cart</h3>
+      <div id="cartBox" style="font-size:13px;color:#cbd5e1;">No active preview yet.</div>
+      <button id="confirmBtn" class="confirm-btn" style="display:none;">Confirm Order</button>
+    </div>
+    <div class="card">
+      <h3>Visible Tool Calls</h3>
+      <pre id="toolsBox">None yet.</pre>
+    </div>
+    <div class="card">
+      <h3>Latest Order Status</h3>
+      <pre id="orderBox">No order placed yet.</pre>
+      <button id="advanceBtn" style="width:100%;margin-top:8px;display:none;background:#2563eb;">Advance Status</button>
+    </div>
+  </div>
+
+  <script>
+    const messagesEl = document.getElementById('messages');
+    const toolsBox = document.getElementById('toolsBox');
+    const cartBox = document.getElementById('cartBox');
+    const confirmBtn = document.getElementById('confirmBtn');
+    const orderBox = document.getElementById('orderBox');
+    const advanceBtn = document.getElementById('advanceBtn');
+    const tokenEl = document.getElementById('token');
+    let activeConfId = null;
+    let activeOrderId = null;
+
+    function addMsg(text, cls) {
+      const div = document.createElement('div');
+      div.className = 'msg ' + cls;
+      div.textContent = text;
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    document.getElementById('chatForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('prompt');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      addMsg(text, 'user');
+      document.getElementById('sendBtn').disabled = true;
+
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tokenEl.value.trim() },
+          body: JSON.stringify({ message: text })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          addMsg('Error: ' + (data.error || res.statusText), 'bot');
+        } else {
+          addMsg(data.reply || 'Done.', 'bot');
+          toolsBox.textContent = JSON.stringify(data.toolsUsed || [], null, 2);
+          const preview = (data.toolsUsed || []).find(t => t.tool === 'preview_order' && t.result && t.result.confirmationId);
+          if (preview) {
+            activeConfId = preview.result.confirmationId;
+            cartBox.innerHTML = `Total: <b>₹${preview.result.total}</b><br/>Token: <code>${activeConfId}</code>`;
+            confirmBtn.style.display = 'block';
+          }
+        }
+      } catch (err) {
+        addMsg('Network error: ' + err.message, 'bot');
+      } finally {
+        document.getElementById('sendBtn').disabled = false;
+      }
+    });
+
+    confirmBtn.addEventListener('click', async () => {
+      if (!activeConfId) return;
+      const res = await fetch('/api/orders/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + tokenEl.value.trim() },
+        body: JSON.stringify({ confirmationId: activeConfId })
+      });
+      const data = await res.json();
+      if (res.ok && data.order) {
+        activeOrderId = data.order.id;
+        orderBox.textContent = JSON.stringify({ id: data.order.id, status: data.order.status, totalAmount: data.order.totalAmount, etaMinutes: data.order.etaMinutes }, null, 2);
+        confirmBtn.style.display = 'none';
+        cartBox.textContent = 'Order placed and cart cleared.';
+        advanceBtn.style.display = 'block';
+      } else {
+        orderBox.textContent = JSON.stringify(data, null, 2);
+      }
+    });
+
+    advanceBtn.addEventListener('click', async () => {
+      if (!activeOrderId) return;
+      const res = await fetch(`/api/orders/${activeOrderId}/advance`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + tokenEl.value.trim() }
+      });
+      const data = await res.json();
+      orderBox.textContent = JSON.stringify(data.order || data, null, 2);
+    });
+  </script>
+</body>
+</html>

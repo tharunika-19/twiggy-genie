@@ -13,6 +13,7 @@ const app = express();
 
 app.use(cors());
 app.use(express.json());
+app.use(express.static('public'));
 
 async function getUserFromToken(authHeader?: string) {
   if (!authHeader?.startsWith('Bearer ')) return null;
@@ -462,6 +463,26 @@ app.post('/api/orders/confirm', async (req, res) => {
   });
 
   return res.json({ ok: true, order });
+});
+const STATUS_FLOW = ['PLACED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED'];
+
+app.post('/api/orders/:id/advance', async (req, res) => {
+  const user = await getUserFromToken(req.headers.authorization);
+  if (!user) return res.status(401).json({ error: 'Invalid or missing token' });
+
+  const order = await prisma.order.findUnique({ where: { id: req.params.id } });
+  if (!order || order.userId !== user.id) {
+    return res.status(404).json({ error: 'Order not found' });
+  }
+
+  const idx = STATUS_FLOW.indexOf(order.status);
+  const nextStatus = idx >= 0 && idx < STATUS_FLOW.length - 1 ? STATUS_FLOW[idx + 1] : order.status;
+
+  const updated = await prisma.order.update({
+    where: { id: order.id },
+    data: { status: nextStatus },
+  });
+  return res.json({ ok: true, order: updated });
 });
 
 app.listen(port, () => {
